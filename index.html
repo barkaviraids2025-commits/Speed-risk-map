@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Speed-Risk Triage Map — Rural Road Safety Prioritisation</title>
+  <meta name="description" content="Triage rural road segments by combining speed (v85), curve radius, crash history, context exposure, and darkness into one ranked priority list.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 20 8.5 4"></path>
+          <path d="M20 20 15.5 4"></path>
+          <path d="M12 6v2"></path>
+          <path d="M12 11v2"></path>
+          <path d="M12 16v2"></path>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1>Speed-Risk Triage</h1>
+        <p id="dataset-subtitle">Rural Road Safety &middot; Illustrative Corridor</p>
+      </div>
+    </div>
+
+    <div class="topbar-kpis" aria-label="Corridor summary">
+      <div class="kpi">
+        <span class="kpi-label">Segments</span>
+        <span class="kpi-value" id="kpi-total">—</span>
+      </div>
+      <div class="kpi kpi-critical">
+        <span class="kpi-label">Critical</span>
+        <span class="kpi-value" id="kpi-critical">—</span>
+      </div>
+      <div class="kpi kpi-high">
+        <span class="kpi-label">High</span>
+        <span class="kpi-value" id="kpi-high">—</span>
+      </div>
+      <div class="kpi">
+        <span class="kpi-label">Avg Score</span>
+        <span class="kpi-value" id="kpi-avg">—</span>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <button type="button" class="btn btn-secondary" id="btn-reset" hidden>Reset demo</button>
+      <label class="btn btn-primary" for="file-import" title="Load a GeoJSON file drawn in geojson.io">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10 13V4"></path>
+          <path d="m6.5 7.5 3.5-3.5 3.5 3.5"></path>
+          <path d="M3.5 14v1.5A1.5 1.5 0 0 0 5 17h10a1.5 1.5 0 0 0 1.5-1.5V14"></path>
+        </svg>
+        Import GeoJSON
+      </label>
+      <input type="file" id="file-import" accept=".geojson,.json,application/geo+json,application/json" hidden>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Left Panel: Ranked Priority List -->
+    <aside class="panel list-panel" aria-label="Ranked priority list">
+      <div class="panel-header">
+        <div>
+          <h2>Priority Ranking</h2>
+          <p class="panel-sub" id="list-count">Loading segments…</p>
+        </div>
+        <span class="sort-tag" title="Sorted highest risk score first">Risk &darr;</span>
+      </div>
+
+      <div class="filters">
+        <div class="filter-pills" role="group" aria-label="Filter by risk band">
+          <button type="button" class="pill active" data-band="all">All</button>
+          <button type="button" class="pill" data-band="critical">Critical</button>
+          <button type="button" class="pill" data-band="high">High</button>
+          <button type="button" class="pill" data-band="medium">Medium</button>
+          <button type="button" class="pill" data-band="low">Low</button>
+        </div>
+        <select id="context-filter" aria-label="Filter by road context">
+          <option value="all">All contexts (open, village, school)</option>
+          <option value="open">Open road (limit 80 km/h)</option>
+          <option value="village">Village zone (limit 40 km/h)</option>
+          <option value="school">School zone (limit 30 km/h)</option>
+        </select>
+      </div>
+
+      <ol class="priority-list" id="priority-list"></ol>
+    </aside>
+
+    <!-- Center Panel: Interactive Map -->
+    <section class="map-panel" aria-label="Corridor map">
+      <div id="map"></div>
+
+      <div class="map-banner" id="load-banner" role="alert" hidden>
+        <div class="map-banner-content">
+          <strong id="load-banner-title">Could not load data/segments.geojson</strong>
+          <p id="load-banner-body">Serve this folder over HTTP (for example, GitHub Pages or <code>python -m http.server</code>), or import a GeoJSON file directly.</p>
+        </div>
+        <div class="map-banner-actions">
+          <label class="btn btn-primary btn-sm" for="file-import">Choose GeoJSON</label>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-dismiss-banner" aria-label="Dismiss message">&times;</button>
+        </div>
+      </div>
+
+      <div class="map-floating-top">
+        <button type="button" class="map-chip-btn" id="btn-fit" title="Zoom to fit all segments">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 7V4h3"></path>
+            <path d="M17 7V4h-3"></path>
+            <path d="M3 13v3h3"></path>
+            <path d="M17 13v3h-3"></path>
+          </svg>
+          Fit all
+        </button>
+      </div>
+
+      <div class="map-legend" aria-label="Risk score legend">
+        <div class="legend-title">Risk Score (0–100)</div>
+        <div class="legend-items">
+          <span><i class="swatch" style="background:#b91c1c"></i>Critical 75–100</span>
+          <span><i class="swatch" style="background:#c2410c"></i>High 55–74</span>
+          <span><i class="swatch" style="background:#b45309"></i>Medium 35–54</span>
+          <span><i class="swatch" style="background:#15803d"></i>Low 0–34</span>
+        </div>
+      </div>
+
+      <div class="data-notice">
+        Demo dataset &middot; Draw real segments at <a href="https://geojson.io" target="_blank" rel="noopener">geojson.io</a>
+      </div>
+    </section>
+
+    <!-- Right Panel: Selected Segment Details -->
+    <aside class="panel detail-panel" id="detail-panel" aria-label="Segment details">
+      <div class="detail-empty" id="detail-empty">
+        <p>Select any road segment on the map or priority list to inspect its safe speed, risk breakdown, recommended fix, and sample alert.</p>
+      </div>
+      <div class="detail-content" id="detail-content" hidden></div>
+    </aside>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="js/score.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
